@@ -1,0 +1,28 @@
+#!/bin/sh
+# Local-only notification example. qbackup passes no raw server error or file path.
+set -eu
+event=$1
+account=$2
+task=$3
+case "$event" in
+  auth_required) detail="请扫码或完成浏览器验证" ;;
+  identity_error) detail="账号身份不匹配" ;;
+  disk_full) detail="本地磁盘空间不足" ;;
+  cloud_full) detail="网盘空间不足" ;;
+  network_error) detail="网络中断或下载链接失效" ;;
+  busy) detail="账号正忙" ;;
+  *) detail="任务未成功，检查 qbackup tasks" ;;
+esac
+message="$account  $detail  $task"
+if [ "$(uname -s)" = Darwin ]; then
+  exec /usr/bin/osascript - "$message" <<'APPLESCRIPT'
+on run argv
+  display notification (item 1 of argv) with title "qbackup"
+end run
+APPLESCRIPT
+fi
+logger -t qbackup -- "$message"
+bus="/run/user/$(id -u)/bus"
+if [ -S "$bus" ] && command -v notify-send >/dev/null 2>&1; then
+  DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" notify-send -- "qbackup" "$message"
+fi

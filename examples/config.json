@@ -1,0 +1,27 @@
+{
+  "workers": 4,
+  "retries": 3,
+  "chunk_bytes": 8388608,
+  "bytes_per_second": 0,
+  "auth_timeout_seconds": 180,
+  "chrome": "",
+  "no_browser": false,
+  "no_range": false,
+  "headless": false,
+  "notify": "",
+  "jobs": {
+    "documents": {
+      "account": "personal",
+      "expected_uid": "",
+      "source": "/home/alice/Documents",
+      "remote": "/Backups/documents",
+      "exclude": ["*.tmp", "*.swp", ".DS_Store", ".git/", "node_modules/", "cache/**"]
+    },
+    "photos": {
+      "account": "family",
+      "source": "/home/alice/Pictures",
+      "remote": "/Backups/photos",
+      "exclude": ["**/.thumbnails/", ".DS_Store"]
+    }
+  }
+}

@@ -1,0 +1,9 @@
+/qbackup
+/dist/
+/build/
+*.sqlite*
+*.db*
+*.key
+*.test
+*.out
+.DS_Store
