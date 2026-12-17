@@ -2,7 +2,7 @@
 
 个人使用的夸克网盘命令行备份工具。Go 单文件程序，内置 SQLite。目标系统是 Debian Linux（amd64、arm64）与 Apple Silicon macOS（arm64）。
 
-**当前为个人验证版。** 夸克 Web/PC 接口没有本项目可依赖的稳定性承诺。已实测无凭证的扫码令牌申请、等待扫码和鉴权拒绝。没有使用真实账号完成登录换票、上传、下载和恢复。已登录协议的自动化测试使用本地 HTTP 服务。正式依赖之前，请先用小样本做[实盘验收](#实盘验收)，保留独立的第二份备份。
+**当前为个人验证版。** 夸克 Web/PC 接口没有本项目可依赖的稳定性承诺。已在一个真实账号上用 10 MiB 样本完成扫码登录、上传、下载、增量备份和两版恢复。账号接口短暂缺失 UID 等异常分支使用本地测试验证。正式依赖之前，请先用小样本做[实盘验收](#实盘验收)，保留独立的第二份备份。
 
 ## 数据如何保存
 
@@ -16,12 +16,11 @@
 
 ### 使用发布包
 
-从对应发布目录下载一个压缩包和 `SHA256SUMS`，先校验再解压。Linux 示例以 amd64 为例，ARM 机器选择 `linux-arm64`。下列命令使用 Bash 或 Zsh。
+从 [GitHub Releases 最新版](https://github.com/CodexSpaceSafe-Projects/qbackup/releases/latest) 将对应平台的压缩包和同一版本的 `SHA256SUMS` 下载到空目录中，先校验再解压。Linux 示例以 amd64 为例，ARM 机器选择 `linux-arm64`。下列命令使用 Bash 或 Zsh。
 
 ```sh
-pkg=qbackup-0.1.0-linux-amd64.tar.gz
-grep -F "./$pkg" SHA256SUMS | sha256sum -c -
-tar -xzf "$pkg"
+pkg=$(awk '/-linux-amd64[.]tar[.]gz$/ {print $2}' SHA256SUMS)
+grep -F -- "$pkg" SHA256SUMS | sha256sum -c - && tar -xzf "$pkg"
 cd qbackup
 mkdir -p "$HOME/.local/bin"
 install -m 0755 qbackup "$HOME/.local/bin/qbackup"
@@ -32,9 +31,8 @@ qbackup --version
 Apple Silicon 使用以下命令。构建产物未经 Apple 开发者签名或公证。如果系统限制执行，可直接在本机从离线源码构建。
 
 ```sh
-pkg=qbackup-0.1.0-darwin-arm64.tar.gz
-grep -F "./$pkg" SHA256SUMS | shasum -a 256 -c -
-tar -xzf "$pkg"
+pkg=$(awk '/-darwin-arm64[.]tar[.]gz$/ {print $2}' SHA256SUMS)
+grep -F -- "$pkg" SHA256SUMS | shasum -a 256 -c - && tar -xzf "$pkg"
 cd qbackup
 mkdir -p "$HOME/.local/bin"
 install -m 0755 qbackup "$HOME/.local/bin/qbackup"
@@ -58,7 +56,13 @@ install -m 0755 build/qbackup "$HOME/.local/bin/qbackup"
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-发布的 `source.tar.gz` 已附带 `vendor/`。有兼容的本地 Go 工具链时可设置 `GOTOOLCHAIN=local GOPROXY=off` 离线运行。发布包使用随包依赖构建。希望重建同一程序时，请在解压的源码目录中用 Go 1.26.12 执行 `make build`，再用 `cmp` 核对。Git 工作树默认通过 `go.mod` 和 `go.sum` 获取依赖。`make check` 运行 vet 和测试，`make package` 生成三种平台的二进制包、离线源码和校验清单。
+发布的 `source.tar.gz` 已附带 `vendor/`。有兼容的本地 Go 工具链时可设置 `GOTOOLCHAIN=local GOPROXY=off` 离线运行。发布包使用随包依赖构建。希望重建同一程序时，请在解压的源码目录中用 Go 1.26.12 执行 `make build VERSION=版本号`（去掉发布标签开头的 `v`），再用 `cmp` 核对。Git 工作树默认通过 `go.mod` 和 `go.sum` 获取依赖。`make check` 运行 vet 和测试，`make package` 生成三种平台的二进制包、离线源码和校验清单。
+
+### 自动发布
+
+每次向任一分支推送后，[GitHub Actions](https://github.com/CodexSpaceSafe-Projects/qbackup/actions/workflows/release.yml) 会针对该次推送的最后一个提交运行静态检查、测试和离线验收，生成三个平台的程序包、含依赖的源码包及 `SHA256SUMS`。测试使用本地服务，无需网盘凭据。
+
+默认分支发布正式版，其他分支发布预发行版。标签形如 `v0.1.1-build.12.g0123456789ab`，包含构建序号和提交短哈希。推送标签和删除分支不会触发发布。可在 [全部版本](https://github.com/CodexSpaceSafe-Projects/qbackup/releases) 中查找历史构建。
 
 ## 首次使用
 
@@ -99,6 +103,7 @@ qbackup -a personal login --qr-file "$HOME/.qbackup/login-once.png"
 ```
 
 - 别名为 1–64 个 ASCII 字母、数字、点、下划线或短横线，首字符必须是字母或数字。首次登录未指定别名时使用 `default`。之后未指定 `-a` 时使用默认账号。
+- 扫码确认后，如果网盘已授权、账号接口正常响应但暂时缺少 UID，程序会沿用本次会话，在 0.5 秒、1 秒的等待后各复查一次。复查受 `--auth-timeout` 和 `--retries` 限制，最多两次。`--retries 0` 关闭复查。无需重复扫码或换票。
 - 只接受服务端返回的真实 UID。无法获得 UID、UID 改变或与其他别名冲突都会停止。可使用 `--expect-uid '已核实的UID'` 额外限制首次登录或单次操作。UID 请从 `accounts` 核对。
 - `auth check` 只检查，不启动浏览器。`auth refresh` 主动尝试换发下载 Cookie，若服务未换发则重新验证当前登录，输出会说明是否获取到新 Cookie。
 - 其他操作遇到明确的登录拒绝时，会尝试启动本账号专用的 Chrome/Chromium，成功后接着执行。浏览器仅在需要时启动，用完关闭。无图形会话的 Linux 或指定 `--headless` 时最多尝试 20 秒。扫码、二次验证仍须本人完成。无人值守时保留任务，登录后执行 `resume`。

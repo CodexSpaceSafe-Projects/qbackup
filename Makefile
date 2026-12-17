@@ -1,8 +1,8 @@
 GO ?= go
-VERSION ?= 0.1.0
+VERSION ?= 0.1.1
 LDFLAGS = -s -w -X qbackup/internal/cli.Version=$(VERSION)
 
-.PHONY: build test race vet check package
+.PHONY: build test race vet check package print-version
 
 build:
 	mkdir -p build
@@ -21,3 +21,6 @@ check: vet test
 
 package: check
 	GO="$(GO)" VERSION="$(VERSION)" ./scripts/package.sh
+
+print-version:
+	@echo "$(VERSION)"

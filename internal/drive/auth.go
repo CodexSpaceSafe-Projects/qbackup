@@ -46,6 +46,35 @@ func memberQuery() url.Values {
 	return url.Values{"fetch_subscribe": {"true"}, "fetch_identity": {"true"}, "_ch": {"home"}}
 }
 
+// Only a successful lookup without an ID is eligible for a QR session retry.
+var errUIDPending = fmt.Errorf("%w（账号与网盘接口均未返回 UID）", ErrNoUID)
+
+func accountUID(r envelope) (string, error) {
+	if r.Success != nil && !*r.Success ||
+		r.Code != "" && r.Code != "OK" && r.Code != "0" && r.Code != "200" ||
+		r.Status != "" && r.Status != "200" && r.Status != "0" && r.Status != "OK" {
+		return "", ErrProtocol
+	}
+	var x identity
+	dataErr := r.data(&x)
+	if dataErr == nil {
+		if uid := x.value(); uid != "" {
+			return uid, nil
+		}
+	}
+	if r.Success != nil && *r.Success {
+		if uid := (identity{r.UID, r.UserID}).value(); uid != "" {
+			return uid, nil
+		}
+	}
+	if dataErr != nil && len(r.Data) != 0 && string(r.Data) != "null" ||
+		r.Success == nil && r.Code == "" && r.Status == "" ||
+		x.UID != "" || x.UserID != "" || r.UID != "" || r.UserID != "" {
+		return "", ErrProtocol
+	}
+	return "", nil
+}
+
 // A valid pan session alone is insufficient. Also require authorized access
 // to the actual drive and compare both explicit UIDs whenever available.
 func (c *Client) validate(ctx context.Context, j *jar) (string, error) {
@@ -53,6 +82,7 @@ func (c *Client) validate(ctx context.Context, j *jar) (string, error) {
 		return "", ErrAuth
 	}
 	uid := ""
+	var lookupErr error
 	for _, endpoint := range []string{"/desktop/account/userinfo", "/account/info"} {
 		var q url.Values
 		if endpoint == "/account/info" {
@@ -66,20 +96,12 @@ func (c *Client) validate(ctx context.Context, j *jar) (string, error) {
 			if endpoint == "/account/info" && !errors.Is(err, ErrAuth) {
 				return "", err
 			}
-			continue
+		} else {
+			uid, err = accountUID(r)
 		}
-		if r.Success != nil && !*r.Success {
-			continue
-		}
-		if r.Code != "" && r.Code != "OK" && r.Code != "0" && r.Code != "200" {
-			continue
-		}
-		var x identity
-		if r.data(&x) == nil {
-			uid = x.value()
-		}
-		if uid == "" && r.Success != nil && *r.Success {
-			uid = identity{r.UID, r.UserID}.value()
+		if err != nil && lookupErr == nil {
+			// Only the fixed path and local error, never the response or URL.
+			lookupErr = fmt.Errorf("%s: %w", endpoint, err)
 		}
 		if uid != "" {
 			break
@@ -100,7 +122,14 @@ func (c *Client) validate(ctx context.Context, j *jar) (string, error) {
 		uid = other
 	}
 	if uid == "" {
-		return "", ErrNoUID
+		if lookupErr != nil {
+			// Keep the identity safety stop: no automatic browser recovery.
+			return "", fmt.Errorf("%w（%v）", ErrNoUID, lookupErr)
+		}
+		if m.UID != "" || m.UserID != "" {
+			return "", fmt.Errorf("%w（member 返回无效 UID）", ErrNoUID)
+		}
+		return "", errUIDPending
 	}
 	if c.uid != "" && uid != c.uid {
 		return "", state.ErrIdentity
@@ -283,7 +312,17 @@ func (c *Client) LoginQR(ctx context.Context, show func(string) error) error {
 			}
 			// This read-only request may set __puus on a new QR session.
 			_, _ = c.drive(ctx, j, "file/sort", url.Values{"pdir_fid": {"0"}, "_page": {"1"}, "_size": {"50"}, "_fetch_total": {"1"}}, nil)
-			return c.accept(ctx, j)
+			// Keep the just-authorized jar, including cookies set by member.
+			// Never repeat the scan, ticket exchange or any write.
+			for attempt := 0; ; attempt++ {
+				err = c.accept(ctx, j)
+				if err != errUIDPending || attempt >= min(c.retries, 2) {
+					return err
+				}
+				if err = Wait(ctx, time.Duration(attempt+1)*500*time.Millisecond); err != nil {
+					return err
+				}
+			}
 		default:
 			return ErrProtocol
 		}

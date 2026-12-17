@@ -9,6 +9,7 @@
 | 试验环境 | 实际做过的验证 | 未覆盖部分 |
 |---|---|---|
 | 真实夸克，无账号 | 用 Go 客户端请求二维码令牌，确认未扫描时的等待状态。匿名访问账号、目录、配额、配置均未获得已登录身份。命令行二维码 PNG 为 0600，超时返回 3，PNG 被清理，账号列表为空 | 未扫码确认，未得到真实账号 UID，未真实执行换票、续期、建目录、上传、下载、备份、恢复或耗尽配额 |
+| 真实夸克，单个已授权账号 | 扫码换票、核对 UID、重新启动后检查登录和容量。10 MiB 随机样本的上传、下载、增量备份、两版恢复与逐字节比对 | 首次缺少 UID 时未记录原始响应，无法确定当时的接口状态。未实测长期续期、断电、满额或跨账号切换 |
 | 真实 Linux Chromium 156 | 用独立临时 profile 和调试管道启动、关闭、重开浏览器，使用专用测试 Cookie 检查跨 profile 隔离及持久化 | 未读取用户日常浏览器、未验证夸克真实的二次验证及登录行为 |
 | 测试 HTTP 服务及测试专用传输层 | 在本机运行实际 CLI 逻辑、SQLite、文件系统读写、摘要运算、分片及故障恢复。部分测试通过本机 TCP 主动断开连接，部分直接注入响应 | 服务端行为由测试控制，不代表夸克实盘兼容或真实网速 |
 | QEMU 10.0.13 系统虚拟机 | Debian Linux 6.12.117 cloud-amd64，磁盘为独立 raw ext4，突然终止虚拟机并重启。真实 tmpfs 写满后扩容 | 使用测试数据源，虚拟机无网卡。未对物理主机拔电，无法覆盖硬盘固件和设备断电缓存行为 |
@@ -24,6 +25,7 @@
 | 断电和重启 | 在第一片数据同步且 SQLite 收据提交后，对 QEMU 进程送 SIGKILL，不执行客户机 sync 或关机 | 同一张未干净卸载的 ext4 盘重启后识别任务并复用第一片，最终逐字节一致。`TestPowerGuest` |
 | 进程强杀 | 父进程强制终止正在下载或上传的真实 Go 测试子进程，随后重新打开数据库 | 未发布半文件。未损坏的第一片不重传，破坏暂存数据时会补取。上传恢复向测试服务列举分片。`TestSIGKILL`、`TestSIGKILLUpload` |
 | Cookie 失效 | 返回 HTTP 401、显式鉴权错误、成功写入同时使会话到期、无可用浏览器 | 单次恢复后继续任务，不重复已接受的写入。人工介入时保留任务。`TestReauthenticationAndRotation`、`TestExpiredCookieAfterAcceptedWrite`、`TestRecoverDuringUpload`、`TestResumableWhenBrowserMissing` |
+| 扫码后缺少 UID | 模拟账号接口暂缺 UID、后续返回有效或冲突的 UID、授权拒绝、异常响应和超时 | 只换票一次。仅在授权成功但暂缺 UID 时有限复查，使用更新后的临时 Cookie。失败不覆盖已有会话。`TestQRIdentity` |
 | 账号切换 | 伪造同名不同 UID、登录返回其他 UID、轮换后 UID 改变、重装后预期 UID 不匹配，同时运行不同账号 | 拒绝错绑和跨账号续传。同账号加锁，不同账号可使用相同路径。`TestWrongUIDStopped`、`TestConcurrentAccounts`、`TestPinnedUIDAfterReinstall`、`TestConcurrentRotation` |
 | 上传中源变化 | 上传一片后改写、相同长度和时间戳但不同内容、替换 inode | 拒绝混合内容，后续重新计算指纹。`TestSourceReplacedOrChangedInPlace` 和 `TestUploadFailureRecovery` |
 | 磁盘空间不足 | 虚拟机中把目标 tmpfs 限制为 112 KiB，写入实际触发 ENOSPC，再扩到 8 MiB | 返回 `disk_full`，目标路径未出现半文件，扩容后跳过已确认片。`TestPowerGuest` |

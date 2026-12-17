@@ -10,20 +10,22 @@
 
 | 操作 | 请求与证据来源 | 已验证范围 |
 |---|---|---|
-| 二维码令牌和等待 | `GET https://uop.quark.cn/cas/ajax/getTokenForQrcodeLogin` 与同目录的 `getServiceTicketByQrcodeToken`。客户端 532，版本 1.2。见 kkpan-cli、sqslm/quark-drive-cli | 匿名实测收到令牌和等待状态 `50004001`，未扫码 |
-| 用户确认和换票 | 扫码页 `https://su.quark.cn/4_eMHBJ`，`GET https://pan.quark.cn/account/info` 带 `st` 和 `lw=scan`，随后访问根目录列表预热 | 授权成功、取票、补发 Cookie 仅离线测试，真实账号未验证 |
-| 身份 | `GET https://pan.quark.cn/desktop/account/userinfo`，必要时使用 `/account/info?fr=pc&platform=pc`。见 GoQuark、kkpan-cli | 匿名实测前者未授权，后者可返回成功外壳和空数据。真实 UID 字段和跨接口一致性未用真实账号验证 |
-| 配额、刷新 | `GET member` 请求 `fetch_subscribe`、`fetch_identity`，`GET config` 尝试更新下载会话。见 GoQuark、quarkclouddrive-hybrid、OpenList | 匿名实测要求登录。真实容量字段及服务器是否重新签发 `__puus` 未验证 |
-| 目录、详情、创建 | `GET file/sort` 分页，`GET file/info` 按 FID 查详情，`POST file` 新建。见 jinhuang712/quark-cli、sqslm/quark-drive-cli、OpenList | 前两个匿名实测拒绝。授权后的分页、字段及建目录仅离线测试 |
-| 预上传和秒传 | `POST file/upload/pre`、`POST file/update/hash`。见 OpenList、kuake_cli、sqslm/quark-drive-cli | 仅离线测试。未验证当前分片限制、普通上传的空文件支持和秒传命中条件。备份会直接在清单里记录空文件 |
-| 签名和对象存储 | `POST file/upload/auth` 后按服务返回的桶和对象请求 OSS `PUT` 分片、`GET` ListParts、`POST` 合并。见上述项目及 quarkpan-rs | 仅离线测试。未验证真实签名权限、乱序写入、ETag 形式、会话时效及合并回调 |
-| 确认 | `POST file/upload/finish`。若明确返回待处理和对应任务 ID 才 `GET task`，不自行构造任务 ID。见 sqslm/quark-drive-cli | 仅离线测试。最终以同一对象的完整回读确认 |
-| 下载 | `POST file/download` 传 `fids`，使用 PC 端参数获取临时链接，再 GET 数据。见 GoQuark、OpenList、i-sync/quark-cli | 仅离线测试。真实下载域名、Cookie 约束、会员限制及 Range 能力未验证 |
+| 二维码令牌和等待 | `GET https://uop.quark.cn/cas/ajax/getTokenForQrcodeLogin` 与同目录的 `getServiceTicketByQrcodeToken`。客户端 532，版本 1.2。见 kkpan-cli、sqslm/quark-drive-cli | 实测收到令牌和等待状态 `50004001`，本人扫码后取得登录票据 |
+| 用户确认和换票 | 扫码页 `https://su.quark.cn/4_eMHBJ`，`GET https://pan.quark.cn/account/info` 带 `st` 和 `lw=scan`，随后访问根目录列表预热 | 实测扫码授权和换票成功，重启进程后可核验会话 |
+| 身份 | `GET https://pan.quark.cn/desktop/account/userinfo`，必要时使用 `/account/info?fr=pc&platform=pc`。见 GoQuark、kkpan-cli | 真实账号的前者返回 `data.uid`。换票和 `member` 响应未提供 UID。跨接口冲突由离线测试覆盖 |
+| 配额、刷新 | `GET member` 请求 `fetch_subscribe`、`fetch_identity`，`GET config` 尝试更新下载会话。见 GoQuark、quarkclouddrive-hybrid、OpenList | 实测可获取总容量、用量、剩余容量。未确认主动刷新是否会换发 `__puus` |
+| 目录、详情、创建 | `GET file/sort` 分页，`GET file/info` 按 FID 查详情，`POST file` 新建。见 jinhuang712/quark-cli、sqslm/quark-drive-cli、OpenList | 实测创建测试目录、查询目录和文件详情。多页边界仅离线验证 |
+| 预上传和秒传 | `POST file/upload/pre`、`POST file/update/hash`。见 OpenList、kuake_cli、sqslm/quark-drive-cli | 实测 10 MiB 随机文件上传成功。未验证分片极限、普通上传的空文件支持和秒传命中条件。备份会直接在清单里记录空文件 |
+| 签名和对象存储 | `POST file/upload/auth` 后按服务返回的桶和对象请求 OSS `PUT` 分片、`GET` ListParts、`POST` 合并。见上述项目及 quarkpan-rs | 实测正常上传与回读。未单独验证 ListParts、乱序写入、会话时效和合并回调异常 |
+| 确认 | `POST file/upload/finish`。若明确返回待处理和对应任务 ID 才 `GET task`，不自行构造任务 ID。见 sqslm/quark-drive-cli | 实测正常上传后可以完整回读。异步任务分支仅离线测试 |
+| 下载 | `POST file/download` 传 `fids`，使用 PC 端参数获取临时链接，再 GET 数据。见 GoQuark、OpenList、i-sync/quark-cli | 实测下载和两版恢复，内容一致。不同账号的会员限制、Cookie 约束与 Range 降级仍需分别验证 |
 | 浏览器 | Chrome DevTools Protocol 管道，独立用户目录，访问 `https://pan.quark.cn/list` | 在 Linux 实际启动 Chromium、验证隔离和关闭，使用测试 Cookie。未使用真人浏览器会话验证夸克登录或风控 |
 
-没有对真实账号执行写入探测。未经确认的服务行为始终可能导致保守停止。程序不绕过验证码、访问限制或会员限制。若服务新增域名或字段，先对照最新客户端请求和脱敏的响应结构，更新并复测校验逻辑。请勿把签名链接或完整请求头放入工单。
+真实账号测试仅在单独的测试目录中写入生成的样本。未经确认的服务行为始终可能导致保守停止。程序不绕过验证码、访问限制或会员限制。若服务新增域名或字段，先对照最新客户端请求和脱敏的响应结构，更新并复测校验逻辑。请勿把签名链接或完整请求头放入工单。
 
 ## 身份和凭据轮换
+
+扫码换票后，如果账号查询成功、盘端授权有效且双方都未提供 UID，客户端保留临时会话，仅复查只读身份接口和 `member`。首次复查等待 500 毫秒，第二次等待 1 秒，次数取 `--retries` 与 2 的较小值，受登录超时约束。拒绝、格式异常和身份冲突不触发这项复查。始终缺少 UID 时停止，不保存临时会话。
 
 1. 登录、启动任务、凭据变动时，核对服务给出的显式 `uid` 或 `user_id`，再要求盘端 `member` 授权。若两处都有 UID 则必须一致。SQLite 的别名和 UID 各自唯一。身份缺失、与已绑定值或预期 UID 冲突都停止。昵称、手机号片段、会员等级和 Cookie 的哈希不能证明账号身份。
 2. API 请求按域、路径、到期时间和 Secure 属性管理 Cookie。接收新增、替换和删除，重新校验身份后加密保存。`auth refresh` 只在临时副本中移除 `__puus` 并访问 `config`。未获得替换时重新验证原会话。`new_download_cookie=false` 表示这次未确认主动换发。
