@@ -25,7 +25,9 @@
 | 断电和重启 | 在第一片数据同步且 SQLite 收据提交后，对 QEMU 进程送 SIGKILL，不执行客户机 sync 或关机 | 同一张未干净卸载的 ext4 盘重启后识别任务并复用第一片，最终逐字节一致。`TestPowerGuest` |
 | 进程强杀 | 父进程强制终止正在下载或上传的真实 Go 测试子进程，随后重新打开数据库 | 未发布半文件。未损坏的第一片不重传，破坏暂存数据时会补取。上传恢复向测试服务列举分片。`TestSIGKILL`、`TestSIGKILLUpload` |
 | Cookie 失效 | 返回 HTTP 401、显式鉴权错误、成功写入同时使会话到期、无可用浏览器 | 单次恢复后继续任务，不重复已接受的写入。人工介入时保留任务。`TestReauthenticationAndRotation`、`TestExpiredCookieAfterAcceptedWrite`、`TestRecoverDuringUpload`、`TestResumableWhenBrowserMissing` |
-| 扫码后缺少 UID | 模拟账号接口暂缺 UID、后续返回有效或冲突的 UID、授权拒绝、异常响应和超时 | 只换票一次。仅在授权成功但暂缺 UID 时有限复查，使用更新后的临时 Cookie。失败不覆盖已有会话。`TestQRIdentity` |
+| 扫码后缺少 UID | 模拟 UID 延迟 5 秒、始终缺失、变成其他账号、授权拒绝、响应异常和超时 | 只换票一次。复查沿用本次会话，超时保留 UID 缺失的原因，失败不覆盖已有会话。`TestQRIdentity` |
+| 登录后缺少 UID | 启动、浏览器回调、会话刷新、下载或已接受的写请求触发核验。模拟备用账号接口异常、Cookie 变化和临时网络错误 | 补查身份并核对原 UID。写入只提交一次。失败保留原会话，网络错误单独报告。`TestSessionUIDRetry`、`TestSessionCheckFailures` |
+| 浏览器会话 | 临时 Chromium 配置中的账号路径 Cookie、等待 UID 超时、会话过期 | 可读取特定路径的 Cookie，区分等待 UID 与登录过期。`TestChromiumPipe`、`TestLoginTimeout` |
 | 账号切换 | 伪造同名不同 UID、登录返回其他 UID、轮换后 UID 改变、重装后预期 UID 不匹配，同时运行不同账号 | 拒绝错绑和跨账号续传。同账号加锁，不同账号可使用相同路径。`TestWrongUIDStopped`、`TestConcurrentAccounts`、`TestPinnedUIDAfterReinstall`、`TestConcurrentRotation` |
 | 上传中源变化 | 上传一片后改写、相同长度和时间戳但不同内容、替换 inode | 拒绝混合内容，后续重新计算指纹。`TestSourceReplacedOrChangedInPlace` 和 `TestUploadFailureRecovery` |
 | 磁盘空间不足 | 虚拟机中把目标 tmpfs 限制为 112 KiB，写入实际触发 ENOSPC，再扩到 8 MiB | 返回 `disk_full`，目标路径未出现半文件，扩容后跳过已确认片。`TestPowerGuest` |

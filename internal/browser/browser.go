@@ -203,7 +203,8 @@ func (p *proc) cookies(ctx context.Context, session string) ([]drive.Cookie, err
 			Secure, HTTPOnly          bool
 		}
 	}
-	err := p.call(ctx, session, "Network.getCookies", map[string]any{"urls": []string{page, "https://pan.quark.cn/account/info", driveURL}}, &r)
+	urls := []string{page, "https://pan.quark.cn/desktop/account/userinfo", "https://pan.quark.cn/account/info", driveURL}
+	err := p.call(ctx, session, "Network.getCookies", map[string]any{"urls": urls}, &r)
 	if err != nil {
 		return nil, err
 	}
@@ -242,11 +243,11 @@ func (p *proc) seed(ctx context.Context, session string, values []drive.Cookie) 
 	return p.call(ctx, session, "Network.setCookies", map[string]any{"cookies": list}, nil)
 }
 
-func (c Config) Login(ctx context.Context, initial []drive.Cookie, verify func([]drive.Cookie) error) (result error) {
+func (c Config) Login(ctx context.Context, initial []drive.Cookie, verify drive.VerifySession) (result error) {
 	// A missing or unavailable browser requires manual authentication.
 	// Preserve the distinction from a real UID conflict or network failure.
 	defer func() {
-		if errors.Is(result, errChrome) || errors.Is(result, context.DeadlineExceeded) {
+		if errors.Is(result, errChrome) || errors.Is(result, context.DeadlineExceeded) && !errors.Is(result, drive.ErrNoUID) {
 			result = errors.Join(drive.ErrAuth, result)
 		}
 	}()
@@ -292,26 +293,42 @@ func (c Config) Login(ctx context.Context, initial []drive.Cookie, verify func([
 	if err = p.call(ctx, session, "Page.navigate", map[string]any{"url": page}, nil); err != nil {
 		return err
 	}
+	return c.waitForLogin(ctx, func() ([]drive.Cookie, error) { return p.cookies(ctx, session) }, verify)
+}
+
+func (c Config) waitForLogin(ctx context.Context, cookies func() ([]drive.Cookie, error), verify drive.VerifySession) error {
 	var last []byte
+	// Keep the verifier's sanitized UID diagnostic only for the current session.
+	timeoutErr := drive.ErrAuth
 	for i := 0; ; i++ {
-		if err = drive.Wait(ctx, 1500*time.Millisecond); err != nil {
+		if err := drive.Wait(ctx, 1500*time.Millisecond); err != nil {
 			if errors.Is(err, context.DeadlineExceeded) {
-				return drive.ErrAuth
+				return timeoutErr
 			}
 			return err
 		}
-		cs, e := p.cookies(ctx, session)
+		cs, e := cookies()
 		if e != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return timeoutErr
+			}
 			return e
 		}
 		b, _ := json.Marshal(cs)
-		if len(cs) > 0 && (i%8 == 0 || !bytes.Equal(b, last)) {
+		if len(cs) == 0 {
+			last = nil
+			timeoutErr = drive.ErrAuth
+		} else if i%8 == 0 || !bytes.Equal(b, last) {
 			last = b
-			e = verify(cs)
-			if e == nil {
+			e = verify(ctx, cs)
+			switch {
+			case e == nil:
 				return nil
-			}
-			if !errors.Is(e, drive.ErrAuth) && !errors.Is(e, drive.ErrNoUID) {
+			case errors.Is(e, drive.ErrAuth):
+				timeoutErr = drive.ErrAuth
+			case errors.Is(e, drive.ErrNoUID):
+				timeoutErr = e
+			default:
 				return e
 			}
 		}

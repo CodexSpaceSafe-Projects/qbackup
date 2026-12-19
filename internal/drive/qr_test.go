@@ -27,7 +27,8 @@ func TestQRIdentity(t *testing.T) {
 		{"ready", ready, "", member, 3, 1, nil},
 		{"delayed", missing, ready, member, 3, 2, nil},
 		{"disabled", missing, ready, member, 0, 1, ErrNoUID},
-		{"exhausted", missing, missing, member, 12, 3, ErrNoUID},
+		{"slow propagation", missing, ready, member, 3, 4, nil},
+		{"exhausted", missing, missing, member, 12, 6, ErrNoUID},
 		{"one retry", missing, missing, member, 1, 2, ErrNoUID},
 		{"pinned mismatch", missing, `{"success":true,"data":{"uid":"other"}}`, member, 3, 2, state.ErrIdentity},
 		{"conflict", ready, "", `{"status":200,"data":{"uid":"other"}}`, 3, 1, state.ErrIdentity},
@@ -43,6 +44,7 @@ func TestQRIdentity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var scans, tickets, checks, grants, saves int
+				var firstLookup time.Time
 				tr := transport(func(r *http.Request) (*http.Response, error) {
 					switch r.URL.Path {
 					case "/cas/ajax/getTokenForQrcodeLogin":
@@ -60,10 +62,14 @@ func TestQRIdentity(t *testing.T) {
 					case "/desktop/account/userinfo":
 						checks++
 						if checks == 1 {
+							firstLookup = time.Now()
 							return reply(200, tc.first), nil
 						}
 						if ck, err := r.Cookie("id"); err != nil || ck.Value != "rotated" {
 							t.Fatal("retry lost the pending session")
+						}
+						if tc.name == "slow propagation" && time.Since(firstLookup) < 5*time.Second {
+							return reply(200, missing), nil
 						}
 						return reply(200, tc.next), nil
 					case "/1/clouddrive/member":
@@ -101,6 +107,9 @@ func TestQRIdentity(t *testing.T) {
 				err = c.LoginQR(ctx, func(string) error { scans++; return nil })
 				if !errors.Is(err, tc.want) || checks != tc.checks || grants != tc.checks || tickets != 1 || scans != 1 {
 					t.Fatalf("got %v, checks=%d grants=%d tickets=%d scans=%d; want %v, %d checks", err, checks, grants, tickets, scans, tc.want, tc.checks)
+				}
+				if tc.name == "timeout" && !errors.Is(err, ErrNoUID) {
+					t.Fatal("timeout during UID verification lost its cause", err)
 				}
 				if err == nil {
 					if saves != 1 || !c.checked || c.UID() != "expected" {

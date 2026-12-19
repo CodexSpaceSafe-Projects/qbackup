@@ -46,8 +46,8 @@ func memberQuery() url.Values {
 	return url.Values{"fetch_subscribe": {"true"}, "fetch_identity": {"true"}, "_ch": {"home"}}
 }
 
-// Only a successful lookup without an ID is eligible for a QR session retry.
-var errUIDPending = fmt.Errorf("%w（账号与网盘接口均未返回 UID）", ErrNoUID)
+// The primary lookup succeeded without an ID and member authorized the drive.
+var errUIDPending = fmt.Errorf("%w（网盘已授权，账号 UID 暂缺）", ErrNoUID)
 
 func accountUID(r envelope) (string, error) {
 	if r.Success != nil && !*r.Success ||
@@ -82,22 +82,25 @@ func (c *Client) validate(ctx context.Context, j *jar) (string, error) {
 		return "", ErrAuth
 	}
 	uid := ""
-	var lookupErr error
+	var primaryOK bool
+	var lookupErr, networkErr error
 	for _, endpoint := range []string{"/desktop/account/userinfo", "/account/info"} {
 		var q url.Values
 		if endpoint == "/account/info" {
 			q = url.Values{"fr": {"pc"}, "platform": {"pc"}}
 		}
 		r, err := c.raw(ctx, j, origin+endpoint, q, nil, ua, true)
-		if err != nil {
-			if ctx.Err() != nil {
-				return "", ctx.Err()
-			}
-			if endpoint == "/account/info" && !errors.Is(err, ErrAuth) {
-				return "", err
-			}
-		} else {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if err == nil {
 			uid, err = accountUID(r)
+		}
+		if endpoint == "/desktop/account/userinfo" {
+			primaryOK = err == nil
+		}
+		if errors.Is(err, ErrRetry) {
+			networkErr = fmt.Errorf("%s: %w", endpoint, err)
 		}
 		if err != nil && lookupErr == nil {
 			// Only the fixed path and local error, never the response or URL.
@@ -122,12 +125,20 @@ func (c *Client) validate(ctx context.Context, j *jar) (string, error) {
 		uid = other
 	}
 	if uid == "" {
-		if lookupErr != nil {
-			// Keep the identity safety stop: no automatic browser recovery.
-			return "", fmt.Errorf("%w（%v）", ErrNoUID, lookupErr)
-		}
 		if m.UID != "" || m.UserID != "" {
 			return "", fmt.Errorf("%w（member 返回无效 UID）", ErrNoUID)
+		}
+		if networkErr != nil && !primaryOK {
+			return "", networkErr
+		}
+		if lookupErr != nil {
+			// An unavailable optional fallback must not suppress a retry of
+			// a healthy primary. Never treat its error as a login rejection.
+			reason := ErrNoUID
+			if primaryOK {
+				reason = errUIDPending
+			}
+			return "", fmt.Errorf("%w（%v）", reason, lookupErr)
 		}
 		return "", errUIDPending
 	}
@@ -138,19 +149,48 @@ func (c *Client) validate(ctx context.Context, j *jar) (string, error) {
 }
 
 func (c *Client) accept(ctx context.Context, j *jar) error {
-	uid, err := c.validate(ctx, j)
-	if err != nil {
+	// Stage verification cookies until the UID and drive grant agree. Keep
+	// using this jar across checks, including cookies just issued by member.
+	save := j != c.jar || j.dirty || c.uid == ""
+	if j == c.jar {
+		j = newJar(j.all())
+	}
+	var uid string
+	for attempt := 0; ; attempt++ {
+		var err error
+		uid, err = c.validate(ctx, j)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, errUIDPending) {
+			return err
+		}
+		if attempt >= min(c.retries, 5) {
+			return fmt.Errorf("%w，已复查 %d 次", err, attempt)
+		}
+		// Only repeat read-only identity checks, never the operation that
+		// triggered verification (ticket exchange, upload or other write).
+		if waitErr := Wait(ctx, time.Second<<min(attempt, 2)); waitErr != nil {
+			if errors.Is(waitErr, context.DeadlineExceeded) {
+				return fmt.Errorf("%w，等待 UID 超时: %w", err, waitErr)
+			}
+			return waitErr
+		}
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if j != c.jar || j.dirty || c.uid == "" {
-		if c.save != nil {
-			raw, err := json.Marshal(j.all())
-			if err != nil {
-				return err
-			}
-			if err = c.save(uid, raw); err != nil {
-				return err
-			}
+	cookies := j.all()
+	if len(cookies) == 0 {
+		return ErrAuth
+	}
+	if c.save != nil && (save || j.dirty) {
+		raw, err := json.Marshal(cookies)
+		if err != nil {
+			return err
+		}
+		if err = c.save(uid, raw); err != nil {
+			return err
 		}
 	}
 	c.jar = j
@@ -160,12 +200,12 @@ func (c *Client) accept(ctx context.Context, j *jar) error {
 	return nil
 }
 
-func (c *Client) check(ctx context.Context, auto bool) error {
+func (c *Client) check(ctx context.Context, j *jar, auto bool) error {
 	if c.blocked != nil {
 		return c.blocked
 	}
 	c.checked = false
-	err := c.accept(ctx, c.jar)
+	err := c.accept(ctx, j)
 	if errors.Is(err, state.ErrIdentity) {
 		c.blocked = err
 	}
@@ -179,7 +219,7 @@ func (c *Client) check(ctx context.Context, auto bool) error {
 func (c *Client) Check(ctx context.Context, auto bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.check(ctx, auto)
+	return c.check(ctx, c.jar, auto)
 }
 
 func (c *Client) Quota(ctx context.Context) (Capacity, error) {
@@ -220,7 +260,7 @@ func (c *Client) Refresh(ctx context.Context) (bool, error) {
 			}
 		}
 	}
-	return false, c.check(ctx, true)
+	return false, c.check(ctx, c.jar, true)
 }
 
 func (c *Client) recover(ctx context.Context) error {
@@ -232,7 +272,7 @@ func (c *Client) recover(ctx context.Context) error {
 	if c.browser == nil {
 		err = ErrAuth
 	} else {
-		err = c.browser(ctx, c.jar.all(), func(values []Cookie) error { return c.accept(ctx, newJar(values)) })
+		err = c.browser(ctx, c.jar.all(), func(verifyCtx context.Context, values []Cookie) error { return c.accept(verifyCtx, newJar(values)) })
 		if err == nil && !c.checked {
 			err = ErrAuth
 		}
@@ -312,17 +352,7 @@ func (c *Client) LoginQR(ctx context.Context, show func(string) error) error {
 			}
 			// This read-only request may set __puus on a new QR session.
 			_, _ = c.drive(ctx, j, "file/sort", url.Values{"pdir_fid": {"0"}, "_page": {"1"}, "_size": {"50"}, "_fetch_total": {"1"}}, nil)
-			// Keep the just-authorized jar, including cookies set by member.
-			// Never repeat the scan, ticket exchange or any write.
-			for attempt := 0; ; attempt++ {
-				err = c.accept(ctx, j)
-				if err != errUIDPending || attempt >= min(c.retries, 2) {
-					return err
-				}
-				if err = Wait(ctx, time.Duration(attempt+1)*500*time.Millisecond); err != nil {
-					return err
-				}
-			}
+			return c.accept(ctx, j)
 		default:
 			return ErrProtocol
 		}

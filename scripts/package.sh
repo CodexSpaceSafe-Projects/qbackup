@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 go_cmd=${GO:-go}
-v=${VERSION:-0.1.1}
+v=${VERSION:-0.1.2}
 case "$v" in ''|*[!A-Za-z0-9._-]*) echo 'Invalid version' >&2; exit 2;; esac
 mkdir -p build dist
 stage=$(mktemp -d "$PWD/build/package.XXXXXXXX")

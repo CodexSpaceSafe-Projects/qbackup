@@ -55,9 +55,9 @@ func TestReauthenticationAndRotation(t *testing.T) {
 		}
 		saved = b
 		return nil
-	}, Browser: func(ctx context.Context, in []Cookie, accept func([]Cookie) error) error {
+	}, Browser: func(ctx context.Context, in []Cookie, accept VerifySession) error {
 		starts.Add(1)
-		return accept(sample("new"))
+		return accept(ctx, sample("new"))
 	}, Transport: transport(func(r *http.Request) (*http.Response, error) {
 		cookie, _ := r.Cookie("id")
 		switch r.URL.Path {
@@ -103,7 +103,7 @@ func TestWrongUIDStopped(t *testing.T) {
 		t.Run(test, func(t *testing.T) {
 			var attempts int
 			c, _ := New(Options{UID: "123", Credentials: encoded("old"), Save: func(string, []byte) error { t.Fatal("overwriting good credentials"); return nil },
-				Browser: func(_ context.Context, _ []Cookie, accept func([]Cookie) error) error { return accept(sample("other")) },
+				Browser: func(ctx context.Context, _ []Cookie, accept VerifySession) error { return accept(ctx, sample("other")) },
 			})
 			c.http.Transport = transport(func(r *http.Request) (*http.Response, error) {
 				v, _ := r.Cookie("id")
@@ -157,9 +157,9 @@ func TestNoBlindRetryOrTokenLeaks(t *testing.T) {
 
 func TestExpiredCookieAfterAcceptedWrite(t *testing.T) {
 	nWrite, nStart, nPersist := 0, 0, 0
-	c, _ := New(Options{UID: "17", Credentials: encoded("valid"), Browser: func(_ context.Context, in []Cookie, accept func([]Cookie) error) error {
+	c, _ := New(Options{UID: "17", Credentials: encoded("valid"), Browser: func(ctx context.Context, in []Cookie, accept VerifySession) error {
 		nStart++
-		return accept(sample("new"))
+		return accept(ctx, sample("new"))
 	}, Save: func(uid string, credentials []byte) error {
 		nPersist++
 		if uid != "17" || !strings.Contains(string(credentials), "new") {

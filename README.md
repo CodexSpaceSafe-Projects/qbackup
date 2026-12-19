@@ -62,7 +62,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 每次向任一分支推送后，[GitHub Actions](https://github.com/CodexSpaceSafe-Projects/qbackup/actions/workflows/release.yml) 会针对该次推送的最后一个提交运行静态检查、测试和离线验收，生成三个平台的程序包、含依赖的源码包及 `SHA256SUMS`。测试使用本地服务，无需网盘凭据。
 
-默认分支发布正式版，其他分支发布预发行版。标签形如 `v0.1.1-build.12.g0123456789ab`，包含构建序号和提交短哈希。推送标签和删除分支不会触发发布。可在 [全部版本](https://github.com/CodexSpaceSafe-Projects/qbackup/releases) 中查找历史构建。
+默认分支发布正式版，其他分支发布预发行版。标签形如 `v0.1.2-build.12.g0123456789ab`，包含构建序号和提交短哈希。推送标签和删除分支不会触发发布。可在 [全部版本](https://github.com/CodexSpaceSafe-Projects/qbackup/releases) 中查找历史构建。
 
 ## 首次使用
 
@@ -103,7 +103,7 @@ qbackup -a personal login --qr-file "$HOME/.qbackup/login-once.png"
 ```
 
 - 别名为 1–64 个 ASCII 字母、数字、点、下划线或短横线，首字符必须是字母或数字。首次登录未指定别名时使用 `default`。之后未指定 `-a` 时使用默认账号。
-- 扫码确认后，如果网盘已授权、账号接口正常响应但暂时缺少 UID，程序会沿用本次会话，在 0.5 秒、1 秒的等待后各复查一次。复查受 `--auth-timeout` 和 `--retries` 限制，最多两次。`--retries 0` 关闭复查。无需重复扫码或换票。
+- 扫码、浏览器登录、重新启动或更新会话时，如果网盘已授权、主账号接口正常响应但暂缺 UID，程序会保留临时 Cookie，默认分别等待 1、2、4 秒再核验。只复查身份，不重复换票或写入。每轮核验最多复查 5 次，取决于 `--retries`，设为 0 可关闭。登录时还受 `--auth-timeout` 限制。
 - 只接受服务端返回的真实 UID。无法获得 UID、UID 改变或与其他别名冲突都会停止。可使用 `--expect-uid '已核实的UID'` 额外限制首次登录或单次操作。UID 请从 `accounts` 核对。
 - `auth check` 只检查，不启动浏览器。`auth refresh` 主动尝试换发下载 Cookie，若服务未换发则重新验证当前登录，输出会说明是否获取到新 Cookie。
 - 其他操作遇到明确的登录拒绝时，会尝试启动本账号专用的 Chrome/Chromium，成功后接着执行。浏览器仅在需要时启动，用完关闭。无图形会话的 Linux 或指定 `--headless` 时最多尝试 20 秒。扫码、二次验证仍须本人完成。无人值守时保留任务，登录后执行 `resume`。

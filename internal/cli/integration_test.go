@@ -597,9 +597,9 @@ func TestRecoverDuringUpload(t *testing.T) {
 		return x.rt.RoundTrip(req)
 	})
 	var out, stderr bytes.Buffer
-	r := Runtime{Out: &out, Err: &stderr, Transport: rt, Browser: func(_ context.Context, in []drive.Cookie, check func([]drive.Cookie) error) error {
+	r := Runtime{Out: &out, Err: &stderr, Transport: rt, Browser: func(ctx context.Context, in []drive.Cookie, check drive.VerifySession) error {
 		launches.Add(1)
-		return check(append(in, drive.Cookie{Name: "rotated", Value: "recovered-cookie", Domain: "quark.cn", Path: "/"}))
+		return check(ctx, append(in, drive.Cookie{Name: "rotated", Value: "recovered-cookie", Domain: "quark.cn", Path: "/"}))
 	}}
 	code := r.Run(context.Background(), []string{"--home", home, "upload", src, "/", "--progress", "--workers", "3"})
 	if code != 0 || launches.Load() != 1 || x.count().finish != 1 || x.count().put[1] != 1 {
@@ -621,8 +621,8 @@ func TestPinnedUIDAfterReinstall(t *testing.T) {
 	base := t.TempDir()
 	home := filepath.Join(base, "state")
 	var out bytes.Buffer
-	rt := Runtime{Transport: x.rt, Out: &out, Err: &out, Browser: func(ctx context.Context, cookies []drive.Cookie, accept func([]drive.Cookie) error) error {
-		return accept([]drive.Cookie{{Name: "fixture", Value: "9001", Domain: "quark.cn", Path: "/"}})
+	rt := Runtime{Transport: x.rt, Out: &out, Err: &out, Browser: func(ctx context.Context, cookies []drive.Cookie, accept drive.VerifySession) error {
+		return accept(ctx, []drive.Cookie{{Name: "fixture", Value: "9001", Domain: "quark.cn", Path: "/"}})
 	}}
 	login := []string{"login", "--browser", "-a", "personal", "--home", home, "--expect-uid"}
 	if code := rt.Run(context.Background(), append(login, fixtureUID)); code != 4 {

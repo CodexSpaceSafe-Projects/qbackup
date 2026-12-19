@@ -23,7 +23,7 @@ import (
 	"qbackup/internal/transfer"
 )
 
-var Version = "0.1.1"
+var Version = "0.1.2"
 
 type Runtime struct {
 	Out, Err  io.Writer
@@ -280,7 +280,7 @@ func (r Runtime) execute(ctx context.Context, d *display, n *notifier, o flags, 
 			rotated = &changed
 		}
 		if err != nil {
-			if errors.Is(err, context.DeadlineExceeded) && action == "login" {
+			if errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, drive.ErrNoUID) && action == "login" {
 				return nil, fmt.Errorf("等待登录超时: %w", drive.ErrAuth)
 			}
 			return nil, err

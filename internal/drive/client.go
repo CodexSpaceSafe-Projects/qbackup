@@ -48,7 +48,9 @@ var (
 	ErrIntegrity = errors.New("文件内容完整性校验失败")
 )
 
-type Browser func(context.Context, []Cookie, func([]Cookie) error) error
+// The browser supplies its own login deadline for the HTTP identity checks.
+type VerifySession func(context.Context, []Cookie) error
+type Browser func(context.Context, []Cookie, VerifySession) error
 
 type Options struct {
 	UID         string
@@ -296,12 +298,13 @@ func (c *Client) call(ctx context.Context, path string, q url.Values, body any) 
 		return envelope{}, fmt.Errorf("%w: %w", ErrRejected, c.blocked)
 	}
 	if !c.checked {
-		if err := c.check(ctx, true); err != nil {
+		if err := c.check(ctx, c.jar, true); err != nil {
 			return envelope{}, fmt.Errorf("%w: %w", ErrRejected, err)
 		}
 	}
 	for n := 0; ; n++ {
-		r, err := c.drive(ctx, c.jar, path, q, body)
+		pending := newJar(c.jar.all())
+		r, err := c.drive(ctx, pending, path, q, body)
 		if errors.Is(err, ErrAuth) {
 			c.checked = false
 			// Only an explicit authentication rejection permits replay of
@@ -317,11 +320,11 @@ func (c *Client) call(ctx context.Context, path string, q url.Values, body any) 
 		if errors.Is(err, errDial) || errors.Is(err, ErrQuota) {
 			err = fmt.Errorf("%w: %w", ErrRejected, err)
 		}
-		if c.jar.dirty {
+		if pending.dirty {
 			// The response can both accept a write and end the session.
 			// Recover the owner without resubmitting the accepted write.
 			c.checked = false
-			if e := c.check(ctx, true); e != nil {
+			if e := c.check(ctx, pending, true); e != nil {
 				return r, e
 			}
 		}
